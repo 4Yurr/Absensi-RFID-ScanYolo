@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.hallmark/
+.env
+.env.*
+!.env.example
+*.local
