@@ -4,10 +4,6 @@ export function normalizeUid(value) {
     : "";
 }
 
-export function attendanceStatus(tapCount) {
-  return tapCount % 2 === 0 ? "Check-In" : "Check-Out";
-}
-
 export function toCsvCell(value) {
   let text = String(value ?? "");
   if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;

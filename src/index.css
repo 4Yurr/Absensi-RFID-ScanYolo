@@ -149,7 +149,8 @@ select:focus-visible {
 
 .connection-row,
 .connection-chip,
-.device-chip {
+.device-chip,
+.database-chip {
   display: flex;
   align-items: center;
 }
@@ -161,7 +162,8 @@ select:focus-visible {
 }
 
 .connection-chip,
-.device-chip {
+.device-chip,
+.database-chip {
   gap: var(--space-xs);
   min-height: 30px;
   padding: 0 var(--space-sm);
@@ -171,6 +173,108 @@ select:focus-visible {
   color: var(--color-ink-2);
   font-size: 12px;
   white-space: nowrap;
+}
+
+.database-chip.connected {
+  border-color: #a7f3d0;
+  background: var(--color-accent-soft);
+  color: var(--color-accent-hi);
+}
+
+.database-chip.disconnected {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: var(--color-error);
+}
+
+.logout-button {
+  min-height: 34px;
+}
+
+.auth-page {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse at 12% 10%, rgb(5 150 105 / 8%), transparent 34%),
+    var(--color-paper-2);
+}
+
+.auth-card {
+  width: min(100%, 440px);
+  padding: 36px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card);
+  background: var(--color-paper);
+  box-shadow: 0 18px 50px rgb(15 23 42 / 7%);
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-bottom: 30px;
+  color: var(--color-ink-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.auth-brand .brand-mark {
+  width: 38px;
+  height: 38px;
+}
+
+.auth-card h1 {
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+}
+
+.auth-description,
+.auth-footnote {
+  color: var(--color-muted);
+  font-size: 13px;
+}
+
+.auth-description {
+  margin-top: var(--space-xs);
+}
+
+.auth-form {
+  display: grid;
+  gap: var(--space-md);
+  margin-top: 24px;
+}
+
+.auth-submit {
+  width: 100%;
+  min-height: 44px;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+.auth-footnote {
+  margin-top: 22px;
+  text-align: center;
+}
+
+.auth-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--color-ink-2);
+  font-size: 14px;
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .icon-button {
@@ -326,6 +430,11 @@ select:focus-visible {
   color: var(--color-warning-ink);
 }
 
+.scan-icon.error {
+  background: #fef2f2;
+  color: var(--color-error);
+}
+
 .scan-copy {
   min-width: 0;
 }
@@ -392,6 +501,11 @@ select:focus-visible {
 .status-badge.unregistered {
   background: var(--color-warning-soft);
   color: var(--color-warning-ink);
+}
+
+.status-badge.error {
+  background: #fef2f2;
+  color: var(--color-error);
 }
 
 .monitor-actions {
@@ -812,6 +926,15 @@ select:focus-visible {
   font-size: 12px;
 }
 
+.inline-notice span {
+  flex: 1;
+}
+
+.inline-notice.error {
+  background: #fef2f2;
+  color: #991b1b;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -868,10 +991,15 @@ select:focus-visible {
   }
 
   .connection-chip,
-  .device-chip {
+  .device-chip,
+  .database-chip {
     min-height: 27px;
     padding-inline: var(--space-xs);
     font-size: 11px;
+  }
+
+  .auth-card {
+    padding: 26px 22px;
   }
 
   .brand-title {

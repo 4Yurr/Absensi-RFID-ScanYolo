@@ -10,6 +10,9 @@ import {
   ChevronRight,
   Download,
   IdCard,
+  LogIn,
+  LogOut,
+  LoaderCircle,
   Radio,
   Search,
   Settings2,
@@ -19,11 +22,10 @@ import {
   UsersRound,
   X,
 } from "lucide-react";
-import { attendanceStatus, normalizeUid, toCsvCell } from "./attendance.js";
+import { normalizeUid, toCsvCell } from "./attendance.js";
+import { supabase, supabaseConfigError } from "./supabase.js";
 
 const STORAGE_KEYS = {
-  registrants: "bpjstk-attendance-registrants",
-  logs: "bpjstk-attendance-logs",
   broker: "bpjstk-attendance-broker",
 };
 
@@ -32,90 +34,26 @@ const DEFAULT_CONFIG = {
   prefix: "bpjstk/magang/rfid",
 };
 
-const SAMPLE_REGISTRANTS = [
-  {
-    uid: "A1ED4F1B",
-    name: "Siti Nurmasyitah",
-    nim: "2310401008",
-    university: "Universitas Indonesia",
-    division: "Pelayanan",
-  },
-  {
-    uid: "53FC5C29",
-    name: "Naila Salsabila",
-    nim: "2210312046",
-    university: "Universitas Gadjah Mada",
-    division: "Sumber Daya Manusia",
-  },
-  {
-    uid: "B75A21C9",
-    name: "Raka Pratama",
-    nim: "MAG-2026-014",
-    university: "Universitas Diponegoro",
-    division: "Teknologi Informasi",
-  },
-];
-
-function readStored(key, fallback, isValid) {
+function readStoredBroker() {
   try {
-    const raw = window.localStorage.getItem(key);
-    if (raw === null) return { value: fallback, issue: "" };
+    const raw = window.localStorage.getItem(STORAGE_KEYS.broker);
+    if (raw === null) return { value: DEFAULT_CONFIG, issue: "" };
     const value = JSON.parse(raw);
-    if (!isValid(value)) throw new Error("Format data tidak sesuai.");
+    if (
+      !value ||
+      typeof value.host !== "string" ||
+      typeof value.prefix !== "string"
+    ) {
+      throw new Error("Format pengaturan broker tidak sesuai.");
+    }
     return { value, issue: "" };
   } catch (error) {
-    console.error(`Tidak dapat membaca ${key} dari penyimpanan lokal.`, error);
+    console.error("Tidak dapat membaca pengaturan broker dari localStorage.", error);
     return {
-      value: fallback,
-      issue: "Data lokal tidak dapat dibaca. Penyimpanan tidak akan ditimpa agar data lama tetap aman.",
+      value: DEFAULT_CONFIG,
+      issue: "Pengaturan broker lokal tidak dapat dibaca. Data lama tidak ditimpa.",
     };
   }
-}
-
-function readInitialData() {
-  const registrants = readStored(
-    STORAGE_KEYS.registrants,
-    SAMPLE_REGISTRANTS,
-    (value) =>
-      Array.isArray(value) &&
-      value.every(
-        (entry) =>
-          entry &&
-          ["uid", "name", "nim", "university", "division"].every(
-            (key) => typeof entry[key] === "string",
-          ),
-      ),
-  );
-  const logs = readStored(
-    STORAGE_KEYS.logs,
-    [],
-    (value) =>
-      Array.isArray(value) &&
-      value.every(
-        (entry) =>
-          entry &&
-          ["id", "date", "timestamp", "uid", "name", "university", "division"].every(
-            (key) => typeof entry[key] === "string",
-          ) &&
-          !Number.isNaN(Date.parse(entry.timestamp)) &&
-          /^\d{4}-\d{2}-\d{2}$/.test(entry.date) &&
-          (entry.status === "Check-In" || entry.status === "Check-Out"),
-      ),
-  );
-  const broker = readStored(
-    STORAGE_KEYS.broker,
-    DEFAULT_CONFIG,
-    (value) =>
-      value &&
-      typeof value.host === "string" &&
-      typeof value.prefix === "string",
-  );
-  return {
-    registrants: registrants.value,
-    logs: logs.value,
-    broker: broker.value,
-    storageIssue: registrants.issue || logs.issue || broker.issue,
-  };
 }
 
 function localDateKey(date) {
@@ -166,16 +104,51 @@ function makeClientId() {
   return `magang-${Math.random().toString(36).slice(2, 14)}`;
 }
 
-function App() {
-  const [initialData] = useState(readInitialData);
-  const [registrants, setRegistrants] = useState(initialData.registrants);
-  const [logs, setLogs] = useState(initialData.logs);
-  const [config, setConfig] = useState(initialData.broker);
-  const [storageIssue, setStorageIssue] = useState(initialData.storageIssue);
+function mapStudent(row) {
+  return {
+    id: row.id,
+    uid: row.uid,
+    name: row.nama ?? row.name ?? "",
+    nim: row.nim ?? "",
+    university: row.universitas ?? row.university ?? "",
+    division: row.divisi ?? row.division ?? "",
+  };
+}
+
+function mapAttendance(row) {
+  return {
+    id: row.id,
+    date: row.tap_date,
+    timestamp: row.tap_time,
+    uid: row.uid,
+    name: row.nama,
+    university: row.universitas,
+    division: row.divisi,
+    deviceId: row.device_id,
+    status: row.status === "check_in" ? "Check-In" : "Check-Out",
+  };
+}
+
+function compareTapTime(a, b) {
+  return new Date(b.timestamp) - new Date(a.timestamp);
+}
+
+function AttendanceApp({ session, onLogout, authError }) {
+  const [brokerData] = useState(readStoredBroker);
+  const [registrants, setRegistrants] = useState([]);
+  const [logs, setLogs] = useState([]);
+  const [config, setConfig] = useState(brokerData.value);
+  const [storageIssue, setStorageIssue] = useState(brokerData.issue);
+  const [databaseState, setDatabaseState] = useState("connecting");
+  const [databaseError, setDatabaseError] = useState("");
+  const [dataLoading, setDataLoading] = useState(true);
+  const [databaseRetry, setDatabaseRetry] = useState(0);
   const [activePage, setActivePage] = useState("rfid");
   const [activeDialog, setActiveDialog] = useState(null);
   const [registerUid, setRegisterUid] = useState("");
   const [registerError, setRegisterError] = useState("");
+  const [registering, setRegistering] = useState(false);
+  const [deletingStudentId, setDeletingStudentId] = useState(null);
   const [settingsDraft, setSettingsDraft] = useState(DEFAULT_CONFIG);
   const [settingsError, setSettingsError] = useState("");
   const [search, setSearch] = useState("");
@@ -190,16 +163,11 @@ function App() {
 
   const clientRef = useRef(null);
   const dialogRef = useRef(null);
-  const dedupeRef = useRef(new Map());
   const audioRef = useRef(null);
-  const registrantsRef = useRef(registrants);
-  const logsRef = useRef(logs);
   const configRef = useRef(config);
   const dialogStateRef = useRef(activeDialog);
   const scanHandlerRef = useRef(() => {});
 
-  registrantsRef.current = registrants;
-  logsRef.current = logs;
   configRef.current = config;
   dialogStateRef.current = activeDialog;
 
@@ -231,32 +199,132 @@ function App() {
   useEffect(() => {
     if (storageIssue) return;
     try {
-      window.localStorage.setItem(STORAGE_KEYS.registrants, JSON.stringify(registrants));
-    } catch (error) {
-      console.error("Gagal menyimpan data kartu ke penyimpanan lokal.", error);
-      setStorageIssue("Penyimpanan lokal tidak tersedia. Perubahan data belum tersimpan.");
-    }
-  }, [registrants, storageIssue]);
-
-  useEffect(() => {
-    if (storageIssue) return;
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.logs, JSON.stringify(logs));
-    } catch (error) {
-      console.error("Gagal menyimpan log absensi ke penyimpanan lokal.", error);
-      setStorageIssue("Penyimpanan lokal tidak tersedia. Perubahan data belum tersimpan.");
-    }
-  }, [logs, storageIssue]);
-
-  useEffect(() => {
-    if (storageIssue) return;
-    try {
       window.localStorage.setItem(STORAGE_KEYS.broker, JSON.stringify(config));
     } catch (error) {
       console.error("Gagal menyimpan pengaturan broker ke penyimpanan lokal.", error);
       setStorageIssue("Penyimpanan lokal tidak tersedia. Perubahan data belum tersimpan.");
     }
   }, [config, storageIssue]);
+
+  useEffect(() => {
+    let disposed = false;
+    let snapshotReady = false;
+    let queryConnected = false;
+    const queuedChanges = [];
+
+    const applyStudentChange = (change) => {
+      if (change.eventType === "DELETE") {
+        setRegistrants((current) =>
+          current.filter((student) => student.id !== change.old.id),
+        );
+        return;
+      }
+      if (!change.new?.id) return;
+      const student = mapStudent(change.new);
+      setRegistrants((current) => [
+        student,
+        ...current.filter((entry) => entry.id !== student.id),
+      ]);
+    };
+
+    const applyAttendanceChange = (change) => {
+      if (change.eventType === "DELETE") {
+        setLogs((current) => current.filter((entry) => entry.id !== change.old.id));
+        return;
+      }
+      if (!change.new?.id) return;
+      const entry = mapAttendance(change.new);
+      setLogs((current) => {
+        const remaining = current.filter((item) => item.id !== entry.id);
+        return entry.date === selectedDate
+          ? [entry, ...remaining].sort(compareTapTime)
+          : remaining;
+      });
+    };
+
+    const handleChange = (change, apply) => {
+      if (disposed) return;
+      if (!snapshotReady) {
+        queuedChanges.push([change, apply]);
+        return;
+      }
+      apply(change);
+    };
+
+    const channel = supabase
+      .channel(`attendance-${session.user.id}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "students" },
+        (change) => handleChange(change, applyStudentChange),
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "attendance_logs" },
+        (change) => handleChange(change, applyAttendanceChange),
+      )
+      .subscribe((status, error) => {
+        if (disposed) return;
+        if (status === "SUBSCRIBED") {
+          if (queryConnected) setDatabaseState("connected");
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setDatabaseState("disconnected");
+          setDatabaseError(
+            error?.message ||
+              "Koneksi realtime Supabase terputus. Muat ulang untuk mencoba kembali.",
+          );
+        }
+      });
+
+    const loadData = async () => {
+      setDataLoading(true);
+      setDatabaseError("");
+      setDatabaseState("connecting");
+      try {
+        let attendanceQuery = supabase
+          .from("attendance_logs")
+          .select("*")
+          .order("tap_time", { ascending: false });
+        if (selectedDate) {
+          attendanceQuery = attendanceQuery.eq("tap_date", selectedDate);
+        }
+        const [studentsResult, attendanceResult] = await Promise.all([
+          supabase.from("students").select("*").order("created_at", { ascending: false }),
+          attendanceQuery,
+        ]);
+        if (disposed) return;
+
+        if (studentsResult.error || attendanceResult.error) {
+          const error = studentsResult.error || attendanceResult.error;
+          throw error;
+        }
+
+        setRegistrants((studentsResult.data || []).map(mapStudent));
+        setLogs((attendanceResult.data || []).map(mapAttendance));
+        queryConnected = true;
+        setDatabaseState("connected");
+        snapshotReady = true;
+        queuedChanges.splice(0).forEach(([change, apply]) => apply(change));
+      } catch (error) {
+        if (disposed) return;
+        console.error("Gagal memuat data dari Supabase.", error);
+        queryConnected = false;
+        setDatabaseState("disconnected");
+        setDatabaseError(`Data Supabase gagal dimuat: ${error.message}`);
+        snapshotReady = true;
+        queuedChanges.splice(0).forEach(([change, apply]) => apply(change));
+      } finally {
+        if (!disposed) setDataLoading(false);
+      }
+    };
+
+    void loadData();
+
+    return () => {
+      disposed = true;
+      void supabase.removeChannel(channel);
+    };
+  }, [databaseRetry, selectedDate, session.user.id]);
 
   const publishFeedback = useCallback((status) => {
     const client = clientRef.current;
@@ -301,7 +369,7 @@ function App() {
     }
   }, []);
 
-  scanHandlerRef.current = (rawPayload) => {
+  scanHandlerRef.current = async (rawPayload) => {
     let payload;
     try {
       payload =
@@ -312,77 +380,98 @@ function App() {
       return;
     }
 
-    if (!payload || typeof payload !== "object" || !payload.uid) return;
+    if (
+      !payload ||
+      typeof payload !== "object" ||
+      typeof payload.uid !== "string"
+    ) {
+      return;
+    }
     const uid = normalizeUid(payload.uid);
     if (!uid) return;
 
-    const now = Date.now();
-    const lastSeen = dedupeRef.current.get(uid);
-    if (lastSeen && now - lastSeen < 2000) return;
-    dedupeRef.current.set(uid, now);
-    for (const [seenUid, seenAt] of dedupeRef.current) {
-      if (now - seenAt > 10000) dedupeRef.current.delete(seenUid);
-    }
-
-    const person = registrantsRef.current.find((entry) => entry.uid === uid);
     const scanDeviceId =
-      typeof payload.device_id === "string" ? payload.device_id : "";
+      typeof payload.device_id === "string" && payload.device_id.trim()
+        ? payload.device_id.trim()
+        : "UNKNOWN";
     if (dialogStateRef.current === "register") {
       setRegisterUid(uid);
-      publishFeedback(person ? "ok" : "unregistered");
       return;
     }
 
     const timestamp = new Date();
-    if (!person) {
+    try {
+      const { data, error } = await supabase.rpc("record_tap", {
+        p_uid: uid,
+        p_device: scanDeviceId,
+      });
+      if (error) throw error;
+
+      let result = Array.isArray(data) ? data[0] : data;
+      if (typeof result === "string") result = JSON.parse(result);
+      if (!result || typeof result !== "object") {
+        throw new Error("Respons record_tap tidak valid.");
+      }
+
+      const tapTime = result.tap_time ? new Date(result.tap_time) : timestamp;
+      if (Number.isNaN(tapTime.getTime())) {
+        throw new Error("Waktu tap dari database tidak valid.");
+      }
+
+      if (result.result === "ok") {
+        if (
+          !result.student ||
+          !["check_in", "check_out"].includes(result.status)
+        ) {
+          throw new Error("Data mahasiswa atau status dari record_tap tidak valid.");
+        }
+        const person = mapStudent({ ...result.student, uid: result.student.uid || uid });
+        const status = result.status === "check_in" ? "Check-In" : "Check-Out";
+        setLatestScan({
+          uid,
+          person,
+          status,
+          time: tapTime,
+          deviceId: scanDeviceId,
+        });
+        showNotice("success", `${status} berhasil`, `${person.name}, ${person.division}`);
+        playBeep();
+        if (result.first === true) publishFeedback("ok");
+        return;
+      }
+
+      if (result.result === "unregistered") {
+        setLatestScan({
+          uid,
+          status: "unregistered",
+          time: tapTime,
+          deviceId: scanDeviceId,
+        });
+        showNotice(
+          "warning",
+          "Kartu belum terdaftar",
+          `UID ${uid} belum memiliki data mahasiswa.`,
+        );
+        if (result.first === true) publishFeedback("unregistered");
+        return;
+      }
+
+      throw new Error("record_tap mengembalikan hasil yang tidak dikenal.");
+    } catch (error) {
+      console.error("Gagal memproses tap melalui RPC record_tap.", error);
       setLatestScan({
         uid,
-        status: "unregistered",
+        status: "error",
         time: timestamp,
         deviceId: scanDeviceId,
+        message: error.message || "Tap tidak dapat diproses.",
       });
       showNotice(
-        "warning",
-        "Kartu belum terdaftar",
-        `UID ${uid} belum memiliki data mahasiswa.`,
+        "error",
+        "Absensi gagal diproses",
+        error.message || "Terjadi kesalahan saat mencatat tap.",
       );
-      publishFeedback("unregistered");
-      return;
     }
-
-    const date = localDateKey(timestamp);
-    const tapsToday = logsRef.current.filter(
-      (entry) => entry.uid === uid && entry.date === date,
-    ).length;
-    const status = attendanceStatus(tapsToday);
-    const log = {
-      id: `${timestamp.getTime()}-${uid}`,
-      date,
-      timestamp: timestamp.toISOString(),
-      uid,
-      name: person.name,
-      nim: person.nim,
-      university: person.university,
-      division: person.division,
-      status,
-    };
-
-    logsRef.current = [log, ...logsRef.current];
-    setLogs((current) => [log, ...current]);
-    setLatestScan({
-      uid,
-      person,
-      status,
-      time: timestamp,
-      deviceId: scanDeviceId,
-    });
-    showNotice(
-      "success",
-      `${status} berhasil`,
-      `${person.name}, ${person.division}`,
-    );
-    playBeep();
-    publishFeedback("ok");
   };
 
   useEffect(() => {
@@ -487,7 +576,7 @@ function App() {
     setActiveDialog("settings");
   };
 
-  const handleRegister = (event) => {
+  const handleRegister = async (event) => {
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
     const uid = normalizeUid(formData.get("uid"));
@@ -508,10 +597,45 @@ function App() {
       return;
     }
 
-    setRegistrants((current) => [person, ...current]);
-    setRegisterError("");
-    setActiveDialog(null);
-    showNotice("success", "Kartu berhasil didaftarkan", `${person.name}, ${uid}`);
+    setRegistering(true);
+    try {
+      const { data, error } = await supabase
+        .from("students")
+        .insert({
+          uid,
+          nama: person.name,
+          nim: person.nim,
+          universitas: person.university,
+          divisi: person.division,
+        })
+        .select("*")
+        .single();
+      if (error) {
+        if (error.code === "23505") {
+          setRegisterError(`UID ${uid} sudah terdaftar. Gunakan UID yang berbeda.`);
+          return;
+        }
+        throw error;
+      }
+
+      const savedStudent = mapStudent(data);
+      setRegistrants((current) => [
+        savedStudent,
+        ...current.filter((entry) => entry.id !== savedStudent.id),
+      ]);
+      setRegisterError("");
+      setActiveDialog(null);
+      showNotice(
+        "success",
+        "Kartu berhasil didaftarkan",
+        `${savedStudent.name}, ${uid}`,
+      );
+    } catch (error) {
+      console.error("Gagal mendaftarkan kartu ke Supabase.", error);
+      setRegisterError(`Kartu gagal didaftarkan: ${error.message}`);
+    } finally {
+      setRegistering(false);
+    }
   };
 
   const handleSaveSettings = (event) => {
@@ -544,10 +668,25 @@ function App() {
     showNotice("success", "Pengaturan disimpan", "Koneksi broker sedang diperbarui.");
   };
 
-  const handleDeleteRegistrant = (person) => {
+  const handleDeleteRegistrant = async (person) => {
     if (!window.confirm(`Hapus kartu ${person.uid} milik ${person.name}?`)) return;
-    setRegistrants((current) => current.filter((entry) => entry.uid !== person.uid));
-    showNotice("success", "Kartu dihapus", `${person.uid} tidak lagi terdaftar.`);
+    setDeletingStudentId(person.id);
+    try {
+      const { error } = await supabase
+        .from("students")
+        .delete()
+        .eq("id", person.id);
+      if (error) throw error;
+      setRegistrants((current) =>
+        current.filter((entry) => entry.id !== person.id),
+      );
+      showNotice("success", "Kartu dihapus", `${person.uid} tidak lagi terdaftar.`);
+    } catch (error) {
+      console.error("Gagal menghapus kartu dari Supabase.", error);
+      showNotice("error", "Kartu gagal dihapus", error.message);
+    } finally {
+      setDeletingStudentId(null);
+    }
   };
 
   const filteredRegistrants = registrants.filter((person) => {
@@ -565,14 +704,8 @@ function App() {
     .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
 
   const simulateTap = () => {
-    const person =
-      registrants.find((entry) => entry.uid === "A1ED4F1B") || registrants[0];
-    if (!person) {
-      showNotice("error", "Belum ada kartu terdaftar", "Daftarkan kartu sebelum menjalankan simulasi.");
-      return;
-    }
-    scanHandlerRef.current(
-      JSON.stringify({ uid: person.uid, device_id: "SIMULATOR" }),
+    void scanHandlerRef.current(
+      JSON.stringify({ uid: "04A2B19C", device_id: "SIMULASI" }),
     );
   };
 
@@ -657,6 +790,21 @@ function App() {
               )}
               ESP32 {deviceState === "online" ? "Online" : "Offline"}
             </span>
+            <span className={`database-chip ${databaseState}`}>
+              {databaseState === "connected" ? (
+                <CheckCircle2 size={14} aria-hidden="true" />
+              ) : databaseState === "connecting" ? (
+                <Radio size={14} aria-hidden="true" />
+              ) : (
+                <AlertCircle size={14} aria-hidden="true" />
+              )}
+              Database{" "}
+              {databaseState === "connected"
+                ? "Terhubung"
+                : databaseState === "connecting"
+                  ? "Menghubungkan"
+                  : "Terputus"}
+            </span>
             <button
               className="icon-button"
               type="button"
@@ -665,6 +813,14 @@ function App() {
               title="Pengaturan broker MQTT"
             >
               <Settings2 size={17} />
+            </button>
+            <button
+              className="button secondary small logout-button"
+              type="button"
+              onClick={onLogout}
+            >
+              <LogOut size={14} />
+              Keluar
             </button>
           </div>
           {mqttError && <p className="field-error">{mqttError}</p>}
@@ -696,6 +852,25 @@ function App() {
         <div className="inline-notice" role="alert">
           <AlertTriangle size={16} />
           <span>{storageIssue}</span>
+        </div>
+      )}
+      {authError && (
+        <div className="inline-notice error" role="alert">
+          <AlertCircle size={16} />
+          <span>{authError}</span>
+        </div>
+      )}
+      {databaseError && (
+        <div className="inline-notice error" role="alert">
+          <AlertTriangle size={16} />
+          <span>{databaseError}</span>
+          <button
+            className="button secondary small"
+            type="button"
+            onClick={() => setDatabaseRetry((value) => value + 1)}
+          >
+            Coba lagi
+          </button>
         </div>
       )}
 
@@ -748,6 +923,8 @@ function App() {
                     className={`scan-icon ${
                       latestScan?.status === "unregistered"
                         ? "warning"
+                        : latestScan?.status === "error"
+                          ? "error"
                         : latestScan
                           ? "success"
                           : ""
@@ -755,6 +932,8 @@ function App() {
                     aria-hidden="true"
                   >
                     {latestScan?.status === "unregistered" ? (
+                      <AlertCircle size={23} />
+                    ) : latestScan?.status === "error" ? (
                       <AlertCircle size={23} />
                     ) : latestScan ? (
                       <BadgeCheck size={23} />
@@ -766,13 +945,16 @@ function App() {
                     {latestScan ? (
                       <>
                         <h3>
-                          {latestScan.person?.name || "Kartu belum terdaftar"}
+                          {latestScan.status === "error"
+                            ? "Tap belum diproses"
+                            : latestScan.person?.name || "Kartu belum terdaftar"}
                         </h3>
                         <p>
                           UID <span className="uid-code">{latestScan.uid}</span>
                           {latestScan.deviceId && (
                             <span>, perangkat {latestScan.deviceId}</span>
                           )}
+                          {latestScan.message && <span> — {latestScan.message}</span>}
                         </p>
                         {latestScan.person && (
                           <div className="scan-details">
@@ -796,22 +978,27 @@ function App() {
                               ? "checkin"
                               : latestScan.status === "Check-Out"
                                 ? "checkout"
-                                : "unregistered"
+                                : latestScan.status === "error"
+                                  ? "error"
+                                  : "unregistered"
                           }`}
                         >
-                          {latestScan.status === "unregistered" ? (
+                          {latestScan.status === "unregistered" ||
+                          latestScan.status === "error" ? (
                             <AlertTriangle size={13} />
                           ) : (
                             <Check size={13} />
                           )}
                           {latestScan.status === "unregistered"
                             ? "Kartu Belum Terdaftar"
-                            : `${latestScan.status} Berhasil`}
+                            : latestScan.status === "error"
+                              ? "Tap Gagal"
+                              : `${latestScan.status} Berhasil`}
                         </span>
                       </>
                     ) : (
                       <>
-                        <h3 className="scan-empty-title">Menunggu tap kartu</h3>
+                        <h3 className="scan-empty-title">Belum ada tap</h3>
                         <p>
                           Tap kartu RFID pada perangkat untuk melihat data
                           kehadiran di sini.
@@ -910,6 +1097,7 @@ function App() {
                               className="button secondary small danger"
                               type="button"
                               onClick={() => handleDeleteRegistrant(person)}
+                              disabled={deletingStudentId === person.id}
                               aria-label={`Hapus kartu ${person.uid} milik ${person.name}`}
                             >
                               <Trash2 size={14} />
@@ -924,9 +1112,13 @@ function App() {
                           <strong>
                             {search ? "Tidak ada kartu yang cocok" : "Belum ada kartu terdaftar"}
                           </strong>
-                          {search
-                            ? "Coba kata pencarian lain."
-                            : "Daftarkan UID mahasiswa agar tap dapat divalidasi."}
+                            {dataLoading
+                              ? "Memuat daftar mahasiswa dari Supabase..."
+                              : databaseError && registrants.length === 0
+                                ? "Daftar kartu belum dapat dimuat. Periksa koneksi dan izin database."
+                                : search
+                                  ? "Coba kata pencarian lain."
+                                  : "Daftarkan UID mahasiswa agar tap dapat divalidasi."}
                         </td>
                       </tr>
                     )}
@@ -947,7 +1139,7 @@ function App() {
             <div className="section-heading">
               <div>
                 <h2 id="logs-heading">Riwayat absensi</h2>
-                <p>Catatan tap harian, tersimpan pada browser ini.</p>
+                <p>Catatan tap harian tersinkron melalui database bersama.</p>
               </div>
               <div className="section-tools">
                 <label className="search-wrap">
@@ -1009,6 +1201,20 @@ function App() {
                           </td>
                         </tr>
                       ))
+                    ) : dataLoading ? (
+                      <tr>
+                        <td className="table-empty" colSpan="7">
+                          <strong>Memuat riwayat absensi</strong>
+                          Mengambil catatan dari Supabase...
+                        </td>
+                      </tr>
+                    ) : databaseError ? (
+                      <tr>
+                        <td className="table-empty" colSpan="7">
+                          <strong>Riwayat belum dapat dimuat</strong>
+                          Periksa koneksi dan izin database, lalu coba lagi.
+                        </td>
+                      </tr>
                     ) : (
                       <tr>
                         <td className="table-empty" colSpan="7">
@@ -1142,9 +1348,13 @@ function App() {
                 >
                   Batal
                 </button>
-                <button className="button" type="submit">
-                  <CheckCircle2 size={15} />
-                  Simpan kartu
+                <button className="button" type="submit" disabled={registering}>
+                  {registering ? (
+                    <LoaderCircle size={15} className="spin" />
+                  ) : (
+                    <CheckCircle2 size={15} />
+                  )}
+                  {registering ? "Menyimpan..." : "Simpan kartu"}
                 </button>
               </div>
             </form>
@@ -1238,6 +1448,172 @@ function App() {
         </div>
       )}
     </main>
+  );
+}
+
+function LoginScreen({ busy, error, onSubmit }) {
+  const configured = Boolean(supabase);
+
+  return (
+    <main className="auth-page">
+      <section className="auth-card" aria-labelledby="login-title">
+        <div className="auth-brand">
+          <div className="brand-mark" aria-hidden="true">
+            <ShieldCheck size={23} />
+          </div>
+          <span>BPJS Ketenagakerjaan</span>
+        </div>
+        <h1 id="login-title">Masuk ke sistem absensi</h1>
+        <p className="auth-description">
+          Gunakan akun email dan password Supabase untuk melanjutkan.
+        </p>
+        {supabaseConfigError && (
+          <div className="inline-notice error" role="alert">
+            <AlertCircle size={16} />
+            <span>{supabaseConfigError} Salin .env.example menjadi .env.local, isi nilainya, lalu jalankan ulang Vite.</span>
+          </div>
+        )}
+        {error && (
+          <div className="inline-notice error" role="alert">
+            <AlertCircle size={16} />
+            <span>{error}</span>
+          </div>
+        )}
+        <form className="auth-form" onSubmit={onSubmit}>
+          <div className="field">
+            <label htmlFor="login-email">Email</label>
+            <input
+              className="input"
+              id="login-email"
+              type="email"
+              name="email"
+              autoComplete="username"
+              required
+              disabled={!configured || busy}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="login-password">Password</label>
+            <input
+              className="input"
+              id="login-password"
+              type="password"
+              name="password"
+              autoComplete="current-password"
+              required
+              disabled={!configured || busy}
+            />
+          </div>
+          <button className="button auth-submit" type="submit" disabled={!configured || busy}>
+            {busy ? <LoaderCircle size={16} className="spin" /> : <LogIn size={16} />}
+            {busy ? "Memeriksa akun..." : "Masuk"}
+          </button>
+        </form>
+        <p className="auth-footnote">
+          Akun harus dibuat dan diaktifkan melalui Supabase Auth.
+        </p>
+      </section>
+    </main>
+  );
+}
+
+function App() {
+  const [session, setSession] = useState(null);
+  const [authLoading, setAuthLoading] = useState(Boolean(supabase));
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState("");
+
+  useEffect(() => {
+    if (!supabase) {
+      setAuthLoading(false);
+      return undefined;
+    }
+
+    let active = true;
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!active) return;
+      setSession(nextSession);
+      setAuthError("");
+      setAuthLoading(false);
+    });
+
+    supabase.auth
+      .getSession()
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) {
+          setAuthError(`Sesi Supabase gagal dimuat: ${error.message}`);
+        } else {
+          setSession(data.session);
+        }
+        setAuthLoading(false);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setAuthError(`Sesi Supabase gagal dimuat: ${error.message}`);
+        setAuthLoading(false);
+      });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  const handleLogin = async (event) => {
+    event.preventDefault();
+    if (!supabase) return;
+    const formData = new FormData(event.currentTarget);
+    setAuthBusy(true);
+    setAuthError("");
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: String(formData.get("email") || "").trim(),
+        password: String(formData.get("password") || ""),
+      });
+      if (error) throw error;
+    } catch (error) {
+      setAuthError(`Login gagal: ${error.message}`);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    if (!supabase) return;
+    setAuthError("");
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) throw error;
+      setSession(null);
+    } catch (error) {
+      setAuthError(`Logout gagal: ${error.message}`);
+    }
+  };
+
+  if (authLoading) {
+    return (
+      <main className="auth-page">
+        <div className="auth-loading" role="status">
+          <LoaderCircle size={22} className="spin" />
+          Memulihkan sesi...
+        </div>
+      </main>
+    );
+  }
+
+  if (!session) {
+    return <LoginScreen busy={authBusy} error={authError} onSubmit={handleLogin} />;
+  }
+
+  return (
+    <AttendanceApp
+      session={session}
+      onLogout={handleLogout}
+      authError={authError}
+    />
   );
 }
 
