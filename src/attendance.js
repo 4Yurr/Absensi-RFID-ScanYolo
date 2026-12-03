@@ -4,6 +4,10 @@ export function normalizeUid(value) {
     : "";
 }
 
+export function isAttendanceCoolingDown(npm, cooldowns, now = Date.now()) {
+  return (cooldowns.get(npm) || 0) > now;
+}
+
 export function toCsvCell(value) {
   let text = String(value ?? "");
   if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;

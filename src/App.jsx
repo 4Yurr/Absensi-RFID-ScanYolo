@@ -7,7 +7,6 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
-  ChevronRight,
   Download,
   IdCard,
   LogIn,
@@ -19,11 +18,18 @@ import {
   ShieldCheck,
   Trash2,
   UserRoundPlus,
-  UsersRound,
   X,
 } from "lucide-react";
-import { normalizeUid, toCsvCell } from "./attendance.js";
+import {
+  isAttendanceCoolingDown,
+  normalizeUid,
+  toCsvCell,
+} from "./attendance.js";
 import { supabase, supabaseConfigError } from "./supabase.js";
+
+const FACE_API_URL = (
+  import.meta.env.VITE_FACE_API_URL || "http://localhost:8000"
+).replace(/\/+$/, "");
 
 const STORAGE_KEYS = {
   broker: "bpjstk-attendance-broker",
@@ -160,14 +166,28 @@ function AttendanceApp({ session, onLogout, authError }) {
   const [deviceId, setDeviceId] = useState("");
   const [latestScan, setLatestScan] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [faceStream, setFaceStream] = useState(null);
+  const [faceStarting, setFaceStarting] = useState(false);
+  const [faceStatus, setFaceStatus] = useState(
+    "Kamera belum aktif. Tekan Mulai Scan untuk memulai.",
+  );
+  const [faceError, setFaceError] = useState("");
+  const [faceRecognized, setFaceRecognized] = useState(null);
 
   const clientRef = useRef(null);
   const dialogRef = useRef(null);
   const audioRef = useRef(null);
+  const faceStreamRef = useRef(null);
+  const faceVideoRef = useRef(null);
+  const faceCanvasRef = useRef(null);
+  const faceCooldownsRef = useRef(new Map());
+  const faceScanInFlightRef = useRef(false);
+  const registrantsRef = useRef(registrants);
   const configRef = useRef(config);
   const dialogStateRef = useRef(activeDialog);
   const scanHandlerRef = useRef(() => {});
 
+  registrantsRef.current = registrants;
   configRef.current = config;
   dialogStateRef.current = activeDialog;
 
@@ -369,6 +389,194 @@ function AttendanceApp({ session, onLogout, authError }) {
     }
   }, []);
 
+  const startFaceScan = async () => {
+    setFaceError("");
+    setFaceRecognized(null);
+    setFaceStarting(true);
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error("Browser ini tidak mendukung akses kamera.");
+      }
+      if (!window.isSecureContext) {
+        throw new Error("Kamera memerlukan HTTPS atau localhost.");
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: "user",
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+        },
+        audio: false,
+      });
+      faceStreamRef.current = stream;
+      setFaceStream(stream);
+      setFaceStatus("Mencari wajah...");
+    } catch (error) {
+      console.error("Tidak dapat memulai kamera scan wajah.", error);
+      setFaceError(error.message || "Kamera tidak dapat diakses.");
+      setFaceStatus("Kamera tidak dapat dimulai.");
+    } finally {
+      setFaceStarting(false);
+    }
+  };
+
+  const stopFaceScan = () => {
+    faceStreamRef.current?.getTracks().forEach((track) => track.stop());
+    faceStreamRef.current = null;
+    setFaceStream(null);
+    setFaceRecognized(null);
+    setFaceError("");
+    setFaceStatus("Kamera dihentikan.");
+  };
+
+  useEffect(
+    () => () => {
+      faceStreamRef.current?.getTracks().forEach((track) => track.stop());
+      faceStreamRef.current = null;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!faceStream) return undefined;
+    const video = faceVideoRef.current;
+    const controller = new AbortController();
+    let disposed = false;
+    if (video) {
+      video.srcObject = faceStream;
+      video.play().catch((error) => {
+        if (disposed) return;
+        console.error("Tidak dapat memutar preview kamera.", error);
+        setFaceError("Preview kamera tidak dapat diputar.");
+        setFaceStatus("Kamera aktif, tetapi preview gagal diputar.");
+      });
+    }
+
+    const captureAndVerify = async () => {
+      const canvas = faceCanvasRef.current;
+      if (
+        disposed ||
+        faceScanInFlightRef.current ||
+        !video ||
+        !canvas ||
+        video.readyState < 2 ||
+        !video.videoWidth
+      ) {
+        return;
+      }
+      faceScanInFlightRef.current = true;
+      try {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Canvas kamera tidak dapat disiapkan.");
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise((resolve) =>
+          canvas.toBlob(resolve, "image/jpeg", 0.85),
+        );
+        if (!blob) throw new Error("Frame kamera tidak dapat dikonversi.");
+
+        const formData = new FormData();
+        formData.append("file", blob, "face.jpg");
+        setFaceStatus("Mencari wajah...");
+        const response = await fetch(`${FACE_API_URL}/verify-face`, {
+          method: "POST",
+          body: formData,
+          signal: controller.signal,
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok) {
+          throw new Error(
+            result?.detail || `Verifikasi wajah gagal (${response.status}).`,
+          );
+        }
+        if (!result || typeof result !== "object") {
+          throw new Error("Respons verifikasi wajah tidak valid.");
+        }
+        if (result.matched !== true) {
+          setFaceError("");
+          setFaceRecognized(null);
+          setFaceStatus(result.message || "Wajah tidak dikenali.");
+          return;
+        }
+
+        const npm =
+          typeof result.npm === "string" || typeof result.npm === "number"
+            ? String(result.npm).trim()
+            : "";
+        const nama = typeof result.nama === "string" ? result.nama.trim() : "";
+        if (!npm || !nama || !Number.isFinite(result.similarity)) {
+          throw new Error("Respons wajah tidak memuat nama, NPM, dan skor valid.");
+        }
+        const detected = { npm, nama, similarity: result.similarity };
+        const detectedMessage =
+          `Terdeteksi: ${nama} - ${npm} (Skor: ${result.similarity})`;
+        setFaceRecognized(detected);
+        setFaceError("");
+
+        if (
+          isAttendanceCoolingDown(
+            npm,
+            faceCooldownsRef.current,
+            Date.now(),
+          )
+        ) {
+          setFaceStatus(`${detectedMessage}. Absensi sudah tercatat.`);
+          return;
+        }
+
+        const student = registrantsRef.current.find(
+          (entry) => String(entry.nim).trim() === npm,
+        );
+        if (!student) {
+          setFaceError(
+            `NPM ${npm} belum terdaftar pada data mahasiswa di sistem absensi.`,
+          );
+          setFaceStatus(detectedMessage);
+          return;
+        }
+
+        const recorded = await scanHandlerRef.current(
+          JSON.stringify({ uid: student.uid, device_id: "FACE" }),
+        );
+        if (recorded) {
+          faceCooldownsRef.current.set(npm, Date.now() + 30_000);
+        }
+        if (disposed) return;
+        if (recorded) {
+          setFaceStatus(`${detectedMessage}. Absensi berhasil dicatat.`);
+        } else {
+          setFaceError("Absensi belum tercatat. Periksa status sistem absensi.");
+          setFaceStatus(detectedMessage);
+        }
+      } catch (error) {
+        if (disposed || error.name === "AbortError") return;
+        console.error("Gagal memverifikasi wajah.", error);
+        setFaceError(error.message || "Verifikasi wajah gagal.");
+        setFaceStatus("Verifikasi gagal. Periksa koneksi kamera dan backend.");
+      } finally {
+        faceScanInFlightRef.current = false;
+      }
+    };
+
+    const timer = window.setInterval(captureAndVerify, 1500);
+    void captureAndVerify();
+    return () => {
+      disposed = true;
+      controller.abort();
+      window.clearInterval(timer);
+      if (video) video.srcObject = null;
+    };
+  }, [faceStream]);
+
+  useEffect(() => {
+    if (activePage === "face" || !faceStream) return;
+    faceStreamRef.current?.getTracks().forEach((track) => track.stop());
+    faceStreamRef.current = null;
+    setFaceStream(null);
+    setFaceStatus("Kamera dihentikan.");
+  }, [activePage, faceStream]);
+
   scanHandlerRef.current = async (rawPayload) => {
     let payload;
     try {
@@ -377,7 +585,7 @@ function AttendanceApp({ session, onLogout, authError }) {
           ? JSON.parse(rawPayload)
           : JSON.parse(rawPayload.toString());
     } catch {
-      return;
+      return false;
     }
 
     if (
@@ -385,10 +593,10 @@ function AttendanceApp({ session, onLogout, authError }) {
       typeof payload !== "object" ||
       typeof payload.uid !== "string"
     ) {
-      return;
+      return false;
     }
     const uid = normalizeUid(payload.uid);
-    if (!uid) return;
+    if (!uid) return false;
 
     const scanDeviceId =
       typeof payload.device_id === "string" && payload.device_id.trim()
@@ -396,7 +604,7 @@ function AttendanceApp({ session, onLogout, authError }) {
         : "UNKNOWN";
     if (dialogStateRef.current === "register") {
       setRegisterUid(uid);
-      return;
+      return false;
     }
 
     const timestamp = new Date();
@@ -437,7 +645,7 @@ function AttendanceApp({ session, onLogout, authError }) {
         showNotice("success", `${status} berhasil`, `${person.name}, ${person.division}`);
         playBeep();
         if (result.first === true) publishFeedback("ok");
-        return;
+        return true;
       }
 
       if (result.result === "unregistered") {
@@ -453,7 +661,7 @@ function AttendanceApp({ session, onLogout, authError }) {
           `UID ${uid} belum memiliki data mahasiswa.`,
         );
         if (result.first === true) publishFeedback("unregistered");
-        return;
+        return false;
       }
 
       throw new Error("record_tap mengembalikan hasil yang tidak dikenal.");
@@ -471,6 +679,7 @@ function AttendanceApp({ session, onLogout, authError }) {
         "Absensi gagal diproses",
         error.message || "Terjadi kesalahan saat mencatat tap.",
       );
+      return false;
     }
   };
 
@@ -841,7 +1050,10 @@ function AttendanceApp({ session, onLogout, authError }) {
           className="nav-tab"
           type="button"
           aria-current={activePage === "rfid" ? "page" : undefined}
-          onClick={() => setActivePage("rfid")}
+          onClick={() => {
+            setActivePage("rfid");
+            stopFaceScan();
+          }}
         >
           <IdCard size={17} />
           Absensi Kartu RFID
@@ -875,24 +1087,81 @@ function AttendanceApp({ session, onLogout, authError }) {
       )}
 
       {activePage === "face" ? (
-        <section className="page-content face-empty" aria-labelledby="face-heading">
-          <div className="face-empty-inner">
-            <div className="face-icon" aria-hidden="true">
-              <UsersRound size={25} />
+        <section className="page-content face-scan" aria-labelledby="face-heading">
+          <div className="section-heading face-scan-heading">
+            <div>
+              <h2 id="face-heading">Absensi Scan Wajah</h2>
+              <p>Posisikan wajah di tengah kamera untuk mencatat kehadiran.</p>
             </div>
-            <h2 id="face-heading">Fitur Absensi Scan Wajah — Segera Hadir</h2>
-            <p>
-              Absensi wajah belum tersedia. Gunakan kartu RFID untuk mencatat
-              kehadiran magang.
-            </p>
             <button
-              className="button"
+              className={`button${faceStream ? " secondary" : ""}`}
               type="button"
-              onClick={() => setActivePage("rfid")}
+              onClick={faceStream ? stopFaceScan : startFaceScan}
+              disabled={faceStarting || (!faceStream && dataLoading)}
             >
-              Buka Absensi RFID
-              <ChevronRight size={16} />
+              {faceStarting
+                ? "Membuka kamera..."
+                : faceStream
+                  ? "Hentikan Kamera"
+                  : "Mulai Scan"}
             </button>
+          </div>
+          <div className="face-scan-layout">
+            <div className="panel face-camera-panel">
+              {faceStream ? (
+                <video
+                  ref={faceVideoRef}
+                  className="face-camera-preview"
+                  autoPlay
+                  playsInline
+                  muted
+                  width="640"
+                  height="480"
+                  aria-label="Preview kamera wajah"
+                />
+              ) : (
+                <div className="face-camera-placeholder" role="status">
+                  Kamera belum aktif
+                </div>
+              )}
+              <canvas
+                ref={faceCanvasRef}
+                width="640"
+                height="480"
+                hidden
+                aria-hidden="true"
+              />
+            </div>
+            <div className="panel face-result-panel">
+              <h3>Status pemindaian</h3>
+              <p className="face-scan-status" role="status" aria-live="polite">
+                {faceStatus}
+              </p>
+              {faceRecognized && (
+                <dl className="face-person">
+                  <div>
+                    <dt>Nama</dt>
+                    <dd>{faceRecognized.nama}</dd>
+                  </div>
+                  <div>
+                    <dt>NPM</dt>
+                    <dd>{faceRecognized.npm}</dd>
+                  </div>
+                  <div>
+                    <dt>Skor kemiripan</dt>
+                    <dd>{faceRecognized.similarity}</dd>
+                  </div>
+                </dl>
+              )}
+              {faceError && (
+                <p className="face-scan-error" role="alert">
+                  {faceError}
+                </p>
+              )}
+              <p className="face-api-note">
+                Kamera memerlukan izin browser dan koneksi HTTPS selain localhost.
+              </p>
+            </div>
           </div>
         </section>
       ) : (
