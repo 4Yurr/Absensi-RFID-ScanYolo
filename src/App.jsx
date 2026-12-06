@@ -952,10 +952,10 @@ function AttendanceApp({ session, onLogout, authError }) {
 
   const statusLabel =
     mqttState === "connected"
-      ? "Connected"
+      ? "Terhubung"
       : mqttState === "disconnected"
-        ? "Disconnected"
-        : "Reconnecting";
+        ? "Terputus"
+        : "Menghubungkan kembali";
 
   return (
     <main className="app-shell">
@@ -966,9 +966,9 @@ function AttendanceApp({ session, onLogout, authError }) {
           </div>
           <div>
             <h1 className="brand-title">
-              Sistem Absensi Mahasiswa Magang — BPJS Ketenagakerjaan
+              Absensi Mahasiswa Magang
             </h1>
-            <p className="brand-subtitle">Absensi kartu RFID dan pemantauan kehadiran</p>
+            <p className="brand-subtitle">BPJS Ketenagakerjaan</p>
           </div>
         </div>
 
@@ -997,7 +997,7 @@ function AttendanceApp({ session, onLogout, authError }) {
               ) : (
                 <AlertCircle size={14} aria-hidden="true" />
               )}
-              ESP32 {deviceState === "online" ? "Online" : "Offline"}
+              ESP32 {deviceState === "online" ? "Aktif" : "Tidak aktif"}
             </span>
             <span className={`database-chip ${databaseState}`}>
               {databaseState === "connected" ? (
@@ -1091,7 +1091,7 @@ function AttendanceApp({ session, onLogout, authError }) {
           <div className="section-heading face-scan-heading">
             <div>
               <h2 id="face-heading">Absensi Scan Wajah</h2>
-              <p>Posisikan wajah di tengah kamera untuk mencatat kehadiran.</p>
+              <p>Gunakan kamera depan dan pastikan wajah terlihat jelas.</p>
             </div>
             <button
               className={`button${faceStream ? " secondary" : ""}`}
@@ -1121,7 +1121,7 @@ function AttendanceApp({ session, onLogout, authError }) {
                 />
               ) : (
                 <div className="face-camera-placeholder" role="status">
-                  Kamera belum aktif
+                  Kamera belum dimulai
                 </div>
               )}
               <canvas
@@ -1159,7 +1159,7 @@ function AttendanceApp({ session, onLogout, authError }) {
                 </p>
               )}
               <p className="face-api-note">
-                Kamera memerlukan izin browser dan koneksi HTTPS selain localhost.
+                Izinkan akses kamera. Untuk ponsel, halaman harus dibuka melalui HTTPS.
               </p>
             </div>
           </div>
@@ -1169,21 +1169,21 @@ function AttendanceApp({ session, onLogout, authError }) {
           <section aria-labelledby="monitor-heading">
             <div className="section-heading">
               <div>
-                <h2 id="monitor-heading">Monitor tap kartu</h2>
-                <p>Pemindaian RFID dan validasi kehadiran secara langsung.</p>
+                <h2 id="monitor-heading">Pemantauan kartu RFID</h2>
+                <p>Periksa hasil pembacaan kartu dan status kehadiran.</p>
               </div>
             </div>
             <div className="panel monitor-panel">
               <div className="monitor-topline">
                 <div className="monitor-label">
                   <Radio size={17} color="var(--color-blue)" />
-                  Tap terbaru
+                  Pembacaan terakhir
                 </div>
                 <span className="live-label">
                   <Radio size={14} aria-hidden="true" />
                   {mqttState === "connected"
-                    ? "Monitor real-time"
-                    : "Koneksi broker belum aktif"}
+                    ? "Pantauan langsung"
+                    : "Menunggu koneksi broker"}
                 </span>
               </div>
               <div className="monitor-body">
@@ -1223,7 +1223,7 @@ function AttendanceApp({ session, onLogout, authError }) {
                           {latestScan.deviceId && (
                             <span>, perangkat {latestScan.deviceId}</span>
                           )}
-                          {latestScan.message && <span> — {latestScan.message}</span>}
+                          {latestScan.message && <span>. {latestScan.message}</span>}
                         </p>
                         {latestScan.person && (
                           <div className="scan-details">
@@ -1267,10 +1267,10 @@ function AttendanceApp({ session, onLogout, authError }) {
                       </>
                     ) : (
                       <>
-                        <h3 className="scan-empty-title">Belum ada tap</h3>
+                        <h3 className="scan-empty-title">Menunggu kartu RFID</h3>
                         <p>
-                          Tap kartu RFID pada perangkat untuk melihat data
-                          kehadiran di sini.
+                          Tempelkan kartu pada perangkat untuk melihat hasil
+                          pembacaan dan pencatatan.
                         </p>
                       </>
                     )}
@@ -1280,7 +1280,7 @@ function AttendanceApp({ session, onLogout, authError }) {
                   <span className="tap-time">
                     {latestScan
                       ? `${formatDate(latestScan.time)}, ${formatClock(latestScan.time)}`
-                      : "Belum ada tap"}
+                      : "Belum ada pembacaan"}
                   </span>
                   {latestScan?.status === "unregistered" ? (
                     <button
@@ -1298,7 +1298,7 @@ function AttendanceApp({ session, onLogout, authError }) {
                       onClick={simulateTap}
                     >
                       <Radio size={16} />
-                      Simulasi Tap Kartu
+                      Simulasikan tap
                     </button>
                   )}
                 </div>
@@ -1309,8 +1309,8 @@ function AttendanceApp({ session, onLogout, authError }) {
           <section className="data-section" aria-labelledby="registrants-heading">
             <div className="section-heading">
               <div>
-                <h2 id="registrants-heading">Kartu terdaftar</h2>
-                <p>Data pemilik kartu yang digunakan untuk validasi tap.</p>
+                <h2 id="registrants-heading">Kartu RFID terdaftar</h2>
+                <p>Kelola kartu yang dipakai untuk mencatat kehadiran.</p>
               </div>
               <div className="section-tools">
                 <label className="search-wrap">
@@ -1321,7 +1321,7 @@ function AttendanceApp({ session, onLogout, authError }) {
                     type="search"
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Cari nama, UID, universitas"
+                    placeholder="Cari nama, NIM, universitas, atau UID"
                   />
                 </label>
                 <button
@@ -1407,8 +1407,8 @@ function AttendanceApp({ session, onLogout, authError }) {
           <section className="data-section" aria-labelledby="logs-heading">
             <div className="section-heading">
               <div>
-                <h2 id="logs-heading">Riwayat absensi</h2>
-                <p>Catatan tap harian tersinkron melalui database bersama.</p>
+                <h2 id="logs-heading">Riwayat kehadiran</h2>
+                <p>Lihat catatan kehadiran pada tanggal yang dipilih.</p>
               </div>
               <div className="section-tools">
                 <label className="search-wrap">
@@ -1487,8 +1487,8 @@ function AttendanceApp({ session, onLogout, authError }) {
                     ) : (
                       <tr>
                         <td className="table-empty" colSpan="7">
-                          <strong>Tidak ada absensi pada tanggal ini</strong>
-                          Tap kartu terdaftar untuk mulai mencatat kehadiran.
+                          <strong>Belum ada catatan kehadiran</strong>
+                          Pilih tanggal lain atau lakukan absensi untuk melihat catatan.
                         </td>
                       </tr>
                     )}
@@ -1532,7 +1532,7 @@ function AttendanceApp({ session, onLogout, authError }) {
             <div className="modal-header">
               <div>
                 <h2 id="register-title">Daftarkan kartu RFID</h2>
-                <p>UID baru akan digunakan untuk mencatat absensi.</p>
+                <p>Daftarkan UID mahasiswa agar kartu dapat mencatat kehadiran.</p>
               </div>
               <button
                 className="icon-button"
@@ -1591,7 +1591,7 @@ function AttendanceApp({ session, onLogout, authError }) {
                 />
               </div>
               <div className="field">
-                <label htmlFor="register-university">Asal universitas</label>
+                <label htmlFor="register-university">Universitas</label>
                 <input
                   className="input"
                   id="register-university"
@@ -1734,7 +1734,7 @@ function LoginScreen({ busy, error, onSubmit }) {
         </div>
         <h1 id="login-title">Masuk ke sistem absensi</h1>
         <p className="auth-description">
-          Gunakan akun email dan password Supabase untuk melanjutkan.
+          Masuk menggunakan akun yang telah dibuat untuk sistem ini.
         </p>
         {supabaseConfigError && (
           <div className="inline-notice error" role="alert">
@@ -1779,7 +1779,7 @@ function LoginScreen({ busy, error, onSubmit }) {
           </button>
         </form>
         <p className="auth-footnote">
-          Akun harus dibuat dan diaktifkan melalui Supabase Auth.
+          Akun dikelola melalui Supabase Auth.
         </p>
       </section>
     </main>

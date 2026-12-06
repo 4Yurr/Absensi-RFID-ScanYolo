@@ -1,9 +1,4 @@
-/* Hallmark · shape: app screen · genre: atmospheric · theme: Refract (deal 2/3, seed light-attendance-dashboard-bpjs-9608·e491996d·2026-12-01·r0)
- * nav: top bar and two work tabs · signature: live RFID scan ledger · states: idle, connected, offline, attendance · refract: still, prompt palette
- * palette: user-specified BPJS green and blue · surface: absolute white per prompt · copy: verbatim · v2.0.0 */
-/* Hallmark · pre-emit critique: P4 H5 E4 S5 R5 V4 · weakest: E, prioritized live scan details over decorative dashboard metrics */
-/* Hallmark · waive 7b · surface: absolute · the prompt requires #FFFFFF as the paper · 40 and 41 pass */
-/* Hallmark · waive 74 · prompt pins #F8FAFC, #059669 and #0284C7 · preserve the supplied palette */
+/* Design read: light attendance dashboard. Green marks attendance actions, blue marks system links, and flat surfaces keep status and records easy to scan. ENERGY 1 / RHYTHM 2 / MOTION 1. */
 @import url("../tokens.css");
 @import url("../base.css");
 @import "tailwindcss";
@@ -11,37 +6,37 @@
 :root {
   --color-paper: #ffffff;
   --color-paper-2: #f8fafc;
-  --color-paper-3: oklch(96% 0.008 250);
-  --color-ink: oklch(22% 0.025 252);
-  --color-ink-2: oklch(38% 0.022 250);
-  --color-muted: oklch(53% 0.018 250);
-  --color-rule: oklch(90% 0.012 250);
-  --color-rule-2: oklch(95% 0.008 250);
-  --color-accent: #059669;
-  --color-accent-hi: #047857;
+  --color-paper-3: #f1f5f9;
+  --color-ink: #172b3a;
+  --color-ink-2: #334155;
+  --color-muted: #475569;
+  --color-rule: #d7e0e8;
+  --color-rule-2: #e7edf2;
+  --color-accent: #047857;
+  --color-accent-hi: #065f46;
   --color-accent-ink: oklch(99% 0.003 150);
   --color-accent-soft: #ecfdf5;
-  --color-blue: #0284c7;
-  --color-blue-soft: oklch(97% 0.018 225);
-  --color-focus: #0284c7;
+  --color-blue: #0369a1;
+  --color-blue-soft: #eff6ff;
+  --color-focus: #0369a1;
   --color-error: #dc2626;
   --color-warning: oklch(57% 0.16 47);
   --color-warning-soft: oklch(98% 0.025 75);
   --color-warning-rule: oklch(89% 0.075 70);
   --color-warning-ink: oklch(43% 0.11 45);
-  --color-info-ink: oklch(42% 0.09 235);
+  --color-info-ink: #1e40af;
   --color-danger-ink: oklch(45% 0.18 25);
-  --color-neutral-soft: oklch(95% 0.012 250);
-  --color-border-strong: oklch(83% 0.018 250);
-  --color-hover-surface: oklch(99% 0.006 235);
+  --color-neutral-soft: #f1f5f9;
+  --color-border-strong: #b8c5d1;
+  --color-hover-surface: #f8fafc;
   --color-overlay: rgb(15 23 42 / 34%);
-  --color-shadow: rgb(15 23 42 / 20%);
-  --shadow-modal: 0 24px 70px var(--color-shadow);
+  --color-shadow: rgb(15 23 42 / 16%);
+  --shadow-modal: 0 20px 56px var(--color-shadow);
   --font-display: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-body: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --display-weight: 650;
-  --radius-card: 14px;
-  --radius-inner: 10px;
+  --radius-card: 12px;
+  --radius-inner: 8px;
   --radius-pill: 999px;
   --container: 1440px;
   --gutter: 48px;
@@ -79,16 +74,20 @@ select:focus-visible {
 }
 
 .app-shell {
-  width: min(100% - 48px, 1440px);
+  width: min(100% - 48px, 1360px);
   margin-inline: auto;
-  padding: var(--space-lg) 0 var(--space-xl);
+  padding: 28px 0 56px;
 }
 
 .topbar {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-lg);
+  padding: 20px 22px;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card);
+  background: var(--color-paper);
 }
 
 .brand-lockup {
@@ -100,20 +99,20 @@ select:focus-visible {
 
 .brand-mark {
   display: grid;
-  width: 42px;
-  height: 42px;
+  width: 46px;
+  height: 46px;
   flex: 0 0 auto;
   place-items: center;
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--color-accent-soft);
   color: var(--color-accent);
 }
 
 .brand-title {
   max-width: 620px;
-  font-size: clamp(18px, 2vw, 22px);
+  font-size: clamp(18px, 2vw, 21px);
   font-weight: 650;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.025em;
   line-height: 1.25;
 }
 
@@ -165,10 +164,10 @@ select:focus-visible {
 .device-chip,
 .database-chip {
   gap: var(--space-xs);
-  min-height: 30px;
+  min-height: 32px;
   padding: 0 var(--space-sm);
   border: 1px solid var(--color-rule);
-  border-radius: var(--radius-pill);
+  border-radius: 7px;
   background: var(--color-paper);
   color: var(--color-ink-2);
   font-size: 12px;
@@ -194,20 +193,19 @@ select:focus-visible {
 .auth-page {
   display: grid;
   min-height: 100vh;
+  min-height: 100svh;
   place-items: center;
-  padding: 24px;
-  background:
-    radial-gradient(ellipse at 12% 10%, rgb(5 150 105 / 8%), transparent 34%),
-    var(--color-paper-2);
+  padding: 24px 16px;
+  background: var(--color-paper-2);
 }
 
 .auth-card {
-  width: min(100%, 440px);
+  width: min(100%, 460px);
   padding: 36px;
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-card);
   background: var(--color-paper);
-  box-shadow: 0 18px 50px rgb(15 23 42 / 7%);
+  box-shadow: 0 2px 8px rgb(15 23 42 / 5%);
 }
 
 .auth-brand {
@@ -279,8 +277,8 @@ select:focus-visible {
 
 .icon-button {
   display: inline-grid;
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   flex: 0 0 auto;
   place-items: center;
   border: 1px solid var(--color-rule);
@@ -294,11 +292,15 @@ select:focus-visible {
   background: var(--color-paper-2);
 }
 
+.icon-button:active {
+  background: var(--color-paper-3);
+}
+
 .page-nav {
   display: flex;
   align-items: center;
   gap: var(--space-xs);
-  margin-top: var(--space-lg);
+  margin-top: 20px;
   border-bottom: 1px solid var(--color-rule);
 }
 
@@ -335,8 +337,12 @@ select:focus-visible {
   content: "";
 }
 
+.nav-tab:active {
+  background: var(--color-accent-soft);
+}
+
 .page-content {
-  padding-top: var(--space-lg);
+  padding-top: 26px;
 }
 
 .section-heading {
@@ -363,6 +369,7 @@ select:focus-visible {
   border: 1px solid var(--color-rule);
   border-radius: var(--radius-card);
   background: var(--color-paper);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 3%);
 }
 
 .monitor-panel {
@@ -481,7 +488,7 @@ select:focus-visible {
   gap: var(--space-xs);
   margin-top: var(--space-sm);
   padding: var(--space-xs) var(--space-xs);
-  border-radius: var(--radius-pill);
+  border-radius: 6px;
   background: var(--color-paper-2);
   color: var(--color-ink-2);
   font-size: 12px;
@@ -523,13 +530,13 @@ select:focus-visible {
 
 .button {
   display: inline-flex;
-  min-height: 38px;
+  min-height: 44px;
   align-items: center;
   justify-content: center;
   gap: var(--space-xs);
   padding: 0 var(--space-md);
   border: 1px solid transparent;
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--color-accent);
   color: var(--color-accent-ink);
   font-size: 13px;
@@ -566,14 +573,14 @@ select:focus-visible {
 }
 
 .button.small {
-  min-height: 32px;
+  min-height: 44px;
   padding-inline: var(--space-sm);
   font-size: 12px;
 }
 
 .button-link {
   display: inline-flex;
-  min-height: 38px;
+  min-height: 44px;
   align-items: center;
   gap: var(--space-xs);
   padding: 0 var(--space-xs);
@@ -600,10 +607,10 @@ select:focus-visible {
 
 .input,
 .select {
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 var(--space-sm);
   border: 1px solid var(--color-border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-inner);
   background: var(--color-paper);
   color: var(--color-ink);
   font-size: 13px;
@@ -733,7 +740,7 @@ select:focus-visible {
   align-items: center;
   justify-content: center;
   padding-inline: var(--space-xs);
-  border-radius: var(--radius-pill);
+  border-radius: 6px;
   background: var(--color-paper-3);
   color: var(--color-ink-2);
   font-size: 11px;
@@ -784,7 +791,7 @@ select:focus-visible {
 .face-camera-placeholder {
   display: grid;
   place-items: center;
-  background: var(--color-paper);
+  background: var(--color-paper-2);
   color: var(--color-muted);
   font-size: 14px;
 }
@@ -841,7 +848,7 @@ select:focus-visible {
   padding: 0;
   overflow: auto;
   border: 0;
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   background: var(--color-paper);
   color: var(--color-ink);
   box-shadow: var(--shadow-modal);
@@ -891,7 +898,7 @@ select:focus-visible {
 
 .field .input {
   width: 100%;
-  min-height: 40px;
+  min-height: 44px;
   font-size: 14px;
 }
 
@@ -972,6 +979,7 @@ select:focus-visible {
   gap: var(--space-xs);
   margin-top: var(--space-sm);
   padding: var(--space-sm) var(--space-sm);
+  border: 1px solid #bfdbfe;
   border-radius: 9px;
   background: var(--color-blue-soft);
   color: var(--color-info-ink);
@@ -983,6 +991,7 @@ select:focus-visible {
 }
 
 .inline-notice.error {
+  border-color: #fecaca;
   background: #fef2f2;
   color: #991b1b;
 }
@@ -1008,6 +1017,20 @@ select:focus-visible {
     width: min(100% - 32px, 1440px);
   }
 
+  .topbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .topbar-side {
+    width: 100%;
+    align-items: flex-start;
+  }
+
+  .connection-row {
+    justify-content: flex-start;
+  }
+
   .monitor-body {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1030,11 +1053,12 @@ select:focus-visible {
   }
 
   .topbar {
-    align-items: flex-start;
+    gap: var(--space-md);
+    padding: 16px;
   }
 
   .topbar-side {
-    align-items: flex-end;
+    align-items: flex-start;
   }
 
   .clock-block {
@@ -1042,14 +1066,14 @@ select:focus-visible {
   }
 
   .connection-row {
-    max-width: 164px;
+    width: 100%;
     gap: var(--space-xs);
   }
 
   .connection-chip,
   .device-chip,
   .database-chip {
-    min-height: 27px;
+    min-height: 32px;
     padding-inline: var(--space-xs);
     font-size: 11px;
   }
@@ -1059,20 +1083,20 @@ select:focus-visible {
   }
 
   .brand-title {
-    font-size: 16px;
+    font-size: 18px;
   }
 
   .brand-subtitle {
-    font-size: 11px;
+    font-size: 12px;
   }
 
   .brand-mark {
-    width: 38px;
-    height: 38px;
+    width: 42px;
+    height: 42px;
   }
 
   .page-nav {
-    margin-top: var(--space-lg);
+    margin-top: 16px;
     overflow-x: auto;
   }
 
@@ -1083,7 +1107,7 @@ select:focus-visible {
   }
 
   .page-content {
-    padding-top: var(--space-lg);
+    padding-top: 22px;
   }
 
   .section-heading {
@@ -1103,6 +1127,10 @@ select:focus-visible {
   .section-tools {
     width: 100%;
     flex-wrap: wrap;
+  }
+
+  .section-tools > .button {
+    flex: 1 1 auto;
   }
 
   .search-wrap,
