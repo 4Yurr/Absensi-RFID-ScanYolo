@@ -5,6 +5,8 @@ import {
   AlertTriangle,
   BadgeCheck,
   CalendarDays,
+  Camera,
+  ScanFace,
   Check,
   CheckCircle2,
   Download,
@@ -149,7 +151,7 @@ function AttendanceApp({ session, onLogout, authError }) {
   const [databaseError, setDatabaseError] = useState("");
   const [dataLoading, setDataLoading] = useState(true);
   const [databaseRetry, setDatabaseRetry] = useState(0);
-  const [activePage, setActivePage] = useState("rfid");
+  const [activePage, setActivePage] = useState("face");
   const [activeDialog, setActiveDialog] = useState(null);
   const [registerUid, setRegisterUid] = useState("");
   const [registerError, setRegisterError] = useState("");
@@ -169,7 +171,7 @@ function AttendanceApp({ session, onLogout, authError }) {
   const [faceStream, setFaceStream] = useState(null);
   const [faceStarting, setFaceStarting] = useState(false);
   const [faceStatus, setFaceStatus] = useState(
-    "Kamera belum aktif. Tekan Mulai Scan untuk memulai.",
+    "Saat kamera aktif, hadapkan wajah ke tengah bingkai.",
   );
   const [faceError, setFaceError] = useState("");
   const [faceRecognized, setFaceRecognized] = useState(null);
@@ -177,6 +179,7 @@ function AttendanceApp({ session, onLogout, authError }) {
   const clientRef = useRef(null);
   const dialogRef = useRef(null);
   const audioRef = useRef(null);
+  const cameraRequestRef = useRef(0);
   const faceStreamRef = useRef(null);
   const faceVideoRef = useRef(null);
   const faceCanvasRef = useRef(null);
@@ -390,6 +393,7 @@ function AttendanceApp({ session, onLogout, authError }) {
   }, []);
 
   const startFaceScan = async () => {
+    const request = ++cameraRequestRef.current;
     setFaceError("");
     setFaceRecognized(null);
     setFaceStarting(true);
@@ -408,22 +412,37 @@ function AttendanceApp({ session, onLogout, authError }) {
         },
         audio: false,
       });
+      if (cameraRequestRef.current !== request) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       faceStreamRef.current = stream;
       setFaceStream(stream);
-      setFaceStatus("Mencari wajah...");
+      setFaceStatus("Hadapkan wajah ke tengah bingkai.");
     } catch (error) {
+      if (cameraRequestRef.current !== request) return;
       console.error("Tidak dapat memulai kamera scan wajah.", error);
-      setFaceError(error.message || "Kamera tidak dapat diakses.");
+      setFaceError(error.name === "NotAllowedError"
+        ? "Izinkan kamera melalui ikon di bilah alamat browser, lalu coba lagi."
+        : error.name === "NotFoundError"
+          ? "Sambungkan kamera, lalu coba lagi."
+          : error.message || "Periksa apakah kamera sedang dipakai aplikasi lain.");
       setFaceStatus("Kamera tidak dapat dimulai.");
     } finally {
-      setFaceStarting(false);
+      if (cameraRequestRef.current === request) setFaceStarting(false);
     }
   };
 
-  const stopFaceScan = () => {
+  const releaseCamera = () => {
+    cameraRequestRef.current += 1;
+    setFaceStarting(false);
     faceStreamRef.current?.getTracks().forEach((track) => track.stop());
     faceStreamRef.current = null;
     setFaceStream(null);
+  };
+
+  const stopFaceScan = () => {
+    releaseCamera();
     setFaceRecognized(null);
     setFaceError("");
     setFaceStatus("Kamera dihentikan.");
@@ -431,6 +450,7 @@ function AttendanceApp({ session, onLogout, authError }) {
 
   useEffect(
     () => () => {
+      cameraRequestRef.current += 1;
       faceStreamRef.current?.getTracks().forEach((track) => track.stop());
       faceStreamRef.current = null;
     },
@@ -447,8 +467,9 @@ function AttendanceApp({ session, onLogout, authError }) {
       video.play().catch((error) => {
         if (disposed) return;
         console.error("Tidak dapat memutar preview kamera.", error);
-        setFaceError("Preview kamera tidak dapat diputar.");
-        setFaceStatus("Kamera aktif, tetapi preview gagal diputar.");
+        releaseCamera();
+        setFaceError("Coba mulai kembali kamera.");
+        setFaceStatus("Pratinjau kamera gagal dibuka.");
       });
     }
 
@@ -474,17 +495,28 @@ function AttendanceApp({ session, onLogout, authError }) {
         const blob = await new Promise((resolve) =>
           canvas.toBlob(resolve, "image/jpeg", 0.85),
         );
+        if (disposed || faceStreamRef.current !== faceStream) return;
         if (!blob) throw new Error("Frame kamera tidak dapat dikonversi.");
 
         const formData = new FormData();
         formData.append("file", blob, "face.jpg");
-        setFaceStatus("Mencari wajah...");
-        const response = await fetch(`${FACE_API_URL}/verify-face`, {
-          method: "POST",
-          body: formData,
-          signal: controller.signal,
-        });
+        let response;
+        try {
+          response = await fetch(`${FACE_API_URL}/verify-face`, {
+            method: "POST",
+            body: formData,
+            signal: controller.signal,
+          });
+        } catch (error) {
+          if (disposed || controller.signal.aborted) return;
+          stopFaceScan();
+          setFaceStatus("Layanan wajah belum tersedia.");
+          setFaceError("Coba lagi dalam beberapa saat atau gunakan menu Tap kartu.");
+          console.error("Koneksi ke layanan wajah gagal.", error);
+          return;
+        }
         const result = await response.json().catch(() => null);
+        if (disposed || faceStreamRef.current !== faceStream) return;
         if (!response.ok) {
           throw new Error(
             result?.detail || `Verifikasi wajah gagal (${response.status}).`,
@@ -508,9 +540,7 @@ function AttendanceApp({ session, onLogout, authError }) {
         if (!npm || !nama || !Number.isFinite(result.similarity)) {
           throw new Error("Respons wajah tidak memuat nama, NPM, dan skor valid.");
         }
-        const detected = { npm, nama, similarity: result.similarity };
-        const detectedMessage =
-          `Terdeteksi: ${nama} - ${npm} (Skor: ${result.similarity})`;
+        const detected = { npm, nama };
         setFaceRecognized(detected);
         setFaceError("");
 
@@ -521,7 +551,8 @@ function AttendanceApp({ session, onLogout, authError }) {
             Date.now(),
           )
         ) {
-          setFaceStatus(`${detectedMessage}. Absensi sudah tercatat.`);
+          releaseCamera();
+          setFaceStatus("Kehadiran sudah tercatat.");
           return;
         }
 
@@ -532,28 +563,32 @@ function AttendanceApp({ session, onLogout, authError }) {
           setFaceError(
             `NPM ${npm} belum terdaftar pada data mahasiswa di sistem absensi.`,
           );
-          setFaceStatus(detectedMessage);
+          releaseCamera();
+          setFaceStatus("Kehadiran belum tercatat.");
           return;
         }
 
+        setFaceStatus("Mencatat kehadiran...");
         const recorded = await scanHandlerRef.current(
           JSON.stringify({ uid: student.uid, device_id: "FACE" }),
         );
         if (recorded) {
           faceCooldownsRef.current.set(npm, Date.now() + 30_000);
         }
-        if (disposed) return;
+        if (disposed || faceStreamRef.current !== faceStream) return;
+        releaseCamera();
         if (recorded) {
-          setFaceStatus(`${detectedMessage}. Absensi berhasil dicatat.`);
+          setFaceStatus(`${recorded.status} berhasil pukul ${formatClock(recorded.time)} WIB`);
         } else {
           setFaceError("Absensi belum tercatat. Periksa status sistem absensi.");
-          setFaceStatus(detectedMessage);
+          setFaceStatus("Kehadiran belum tercatat.");
         }
       } catch (error) {
         if (disposed || error.name === "AbortError") return;
         console.error("Gagal memverifikasi wajah.", error);
         setFaceError(error.message || "Verifikasi wajah gagal.");
-        setFaceStatus("Verifikasi gagal. Periksa koneksi kamera dan backend.");
+        releaseCamera();
+        setFaceStatus("Pemindaian dihentikan.");
       } finally {
         faceScanInFlightRef.current = false;
       }
@@ -569,13 +604,11 @@ function AttendanceApp({ session, onLogout, authError }) {
     };
   }, [faceStream]);
 
-  useEffect(() => {
-    if (activePage === "face" || !faceStream) return;
-    faceStreamRef.current?.getTracks().forEach((track) => track.stop());
-    faceStreamRef.current = null;
-    setFaceStream(null);
-    setFaceStatus("Kamera dihentikan.");
-  }, [activePage, faceStream]);
+  const openPage = (page) => {
+    if (page === activePage) return;
+    if (activePage === "face") stopFaceScan();
+    setActivePage(page);
+  };
 
   scanHandlerRef.current = async (rawPayload) => {
     let payload;
@@ -635,21 +668,21 @@ function AttendanceApp({ session, onLogout, authError }) {
         }
         const person = mapStudent({ ...result.student, uid: result.student.uid || uid });
         const status = result.status === "check_in" ? "Check-In" : "Check-Out";
-        setLatestScan({
+        if (scanDeviceId !== "FACE") setLatestScan({
           uid,
           person,
           status,
           time: tapTime,
           deviceId: scanDeviceId,
         });
-        showNotice("success", `${status} berhasil`, `${person.name}, ${person.division}`);
+        if (scanDeviceId !== "FACE") showNotice("success", `${status} berhasil`, `${person.name}, ${person.division}`);
         playBeep();
         if (result.first === true) publishFeedback("ok");
-        return true;
+        return { status, time: tapTime };
       }
 
       if (result.result === "unregistered") {
-        setLatestScan({
+        if (scanDeviceId !== "FACE") setLatestScan({
           uid,
           status: "unregistered",
           time: tapTime,
@@ -667,7 +700,7 @@ function AttendanceApp({ session, onLogout, authError }) {
       throw new Error("record_tap mengembalikan hasil yang tidak dikenal.");
     } catch (error) {
       console.error("Gagal memproses tap melalui RPC record_tap.", error);
-      setLatestScan({
+      if (scanDeviceId !== "FACE") setLatestScan({
         uid,
         status: "error",
         time: timestamp,
@@ -977,52 +1010,59 @@ function AttendanceApp({ session, onLogout, authError }) {
             <div className="clock-time">{formatClock(clock)} WIB</div>
             <div className="clock-date">{formatDate(clock)}</div>
           </div>
-          <div className="connection-row" aria-live="polite">
-            <span className="connection-chip" title={config.host}>
-              {mqttState === "connected" ? (
-                <CheckCircle2 size={14} aria-hidden="true" />
-              ) : mqttState === "disconnected" ? (
-                <AlertCircle size={14} aria-hidden="true" />
-              ) : (
-                <Radio size={14} aria-hidden="true" />
-              )}
-              Broker {statusLabel}
-            </span>
-            <span
-              className="device-chip"
-              title={deviceId || "Menunggu pesan status perangkat"}
-            >
-              {deviceState === "online" ? (
-                <CheckCircle2 size={14} aria-hidden="true" />
-              ) : (
-                <AlertCircle size={14} aria-hidden="true" />
-              )}
-              ESP32 {deviceState === "online" ? "Aktif" : "Tidak aktif"}
-            </span>
-            <span className={`database-chip ${databaseState}`}>
-              {databaseState === "connected" ? (
-                <CheckCircle2 size={14} aria-hidden="true" />
-              ) : databaseState === "connecting" ? (
-                <Radio size={14} aria-hidden="true" />
-              ) : (
-                <AlertCircle size={14} aria-hidden="true" />
-              )}
-              Database{" "}
-              {databaseState === "connected"
-                ? "Terhubung"
-                : databaseState === "connecting"
-                  ? "Menghubungkan"
-                  : "Terputus"}
-            </span>
-            <button
-              className="icon-button"
-              type="button"
-              onClick={openSettings}
-              aria-label="Pengaturan broker MQTT"
-              title="Pengaturan broker MQTT"
-            >
-              <Settings2 size={17} />
-            </button>
+          <details className="system-details">
+            <summary><Settings2 size={15} /> Koneksi</summary>
+            <div className="system-popover">
+              <div className="connection-row">
+                <span className="connection-chip" title={config.host}>
+                  {mqttState === "connected" ? (
+                    <CheckCircle2 size={14} aria-hidden="true" />
+                  ) : mqttState === "disconnected" ? (
+                    <AlertCircle size={14} aria-hidden="true" />
+                  ) : (
+                    <Radio size={14} aria-hidden="true" />
+                  )}
+                  Broker {statusLabel}
+                </span>
+                <span
+                  className="device-chip"
+                  title={deviceId || "Menunggu pesan status perangkat"}
+                >
+                  {deviceState === "online" ? (
+                    <CheckCircle2 size={14} aria-hidden="true" />
+                  ) : (
+                    <AlertCircle size={14} aria-hidden="true" />
+                  )}
+                  ESP32 {deviceState === "online" ? "Aktif" : "Tidak aktif"}
+                </span>
+                <span className={`database-chip ${databaseState}`}>
+                  {databaseState === "connected" ? (
+                    <CheckCircle2 size={14} aria-hidden="true" />
+                  ) : databaseState === "connecting" ? (
+                    <Radio size={14} aria-hidden="true" />
+                  ) : (
+                    <AlertCircle size={14} aria-hidden="true" />
+                  )}
+                  Database{" "}
+                  {databaseState === "connected"
+                    ? "Terhubung"
+                    : databaseState === "connecting"
+                      ? "Menghubungkan"
+                      : "Terputus"}
+                </span>
+                <button
+                  className="icon-button"
+                  type="button"
+                  onClick={openSettings}
+                  aria-label="Pengaturan broker MQTT"
+                  title="Pengaturan broker MQTT"
+                >
+                  <Settings2 size={17} />
+                </button>
+            </div>
+            {mqttError && <p className="field-error">{mqttError}</p>}
+            </div>
+          </details>
             <button
               className="button secondary small logout-button"
               type="button"
@@ -1031,33 +1071,22 @@ function AttendanceApp({ session, onLogout, authError }) {
               <LogOut size={14} />
               Keluar
             </button>
-          </div>
-          {mqttError && <p className="field-error">{mqttError}</p>}
         </div>
       </header>
 
       <nav className="page-nav" aria-label="Menu absensi">
-        <button
-          className="nav-tab"
-          type="button"
-          aria-current={activePage === "face" ? "page" : undefined}
-          onClick={() => setActivePage("face")}
-        >
-          <ShieldCheck size={17} />
-          Absensi Scan Wajah
-        </button>
-        <button
-          className="nav-tab"
-          type="button"
-          aria-current={activePage === "rfid" ? "page" : undefined}
-          onClick={() => {
-            setActivePage("rfid");
-            stopFaceScan();
-          }}
-        >
-          <IdCard size={17} />
-          Absensi Kartu RFID
-        </button>
+        {[
+          ["face", "Scan wajah", ScanFace],
+          ["rfid", "Tap kartu", IdCard],
+          ["history", "Riwayat", CalendarDays],
+          ["students", "Mahasiswa", UserRoundPlus],
+        ].map(([page, label, Icon]) => (
+          <button key={page} className="nav-tab" type="button"
+            aria-current={activePage === page ? "page" : undefined}
+            onClick={() => openPage(page)}>
+            <Icon size={17} aria-hidden="true" /> {label}
+          </button>
+        ))}
       </nav>
 
       {storageIssue && (
@@ -1090,87 +1119,49 @@ function AttendanceApp({ session, onLogout, authError }) {
         <section className="page-content face-scan" aria-labelledby="face-heading">
           <div className="section-heading face-scan-heading">
             <div>
-              <h2 id="face-heading">Absensi Scan Wajah</h2>
-              <p>Gunakan kamera depan dan pastikan wajah terlihat jelas.</p>
+              <h2 id="face-heading">Absensi wajah</h2>
+              <p>Pindai satu orang untuk mencatat waktu masuk atau pulang.</p>
             </div>
-            <button
-              className={`button${faceStream ? " secondary" : ""}`}
-              type="button"
-              onClick={faceStream ? stopFaceScan : startFaceScan}
-              disabled={faceStarting || (!faceStream && dataLoading)}
-            >
-              {faceStarting
-                ? "Membuka kamera..."
-                : faceStream
-                  ? "Hentikan Kamera"
-                  : "Mulai Scan"}
-            </button>
           </div>
-          <div className="face-scan-layout">
-            <div className="panel face-camera-panel">
+          <div className="panel face-scan-layout">
+            <div className="face-camera-panel">
               {faceStream ? (
-                <video
-                  ref={faceVideoRef}
-                  className="face-camera-preview"
-                  autoPlay
-                  playsInline
-                  muted
-                  width="640"
-                  height="480"
-                  aria-label="Preview kamera wajah"
-                />
+                <>
+                  <video ref={faceVideoRef} className="face-camera-preview" autoPlay
+                    playsInline muted aria-label="Pratinjau kamera wajah" />
+                  <span className="face-guide" aria-hidden="true" />
+                </>
               ) : (
-                <div className="face-camera-placeholder" role="status">
-                  Kamera belum dimulai
+                <div className="face-camera-placeholder">
+                  {faceRecognized && !faceError ? <BadgeCheck size={64} /> : <ScanFace size={64} />}
+                  <span>{faceRecognized && !faceError ? "Pemindaian selesai" : "Kamera nonaktif"}</span>
                 </div>
               )}
-              <canvas
-                ref={faceCanvasRef}
-                width="640"
-                height="480"
-                hidden
-                aria-hidden="true"
-              />
+              <canvas ref={faceCanvasRef} hidden aria-hidden="true" />
             </div>
-            <div className="panel face-result-panel">
-              <h3>Status pemindaian</h3>
-              <p className="face-scan-status" role="status" aria-live="polite">
-                {faceStatus}
-              </p>
-              {faceRecognized && (
-                <dl className="face-person">
-                  <div>
-                    <dt>Nama</dt>
-                    <dd>{faceRecognized.nama}</dd>
-                  </div>
-                  <div>
-                    <dt>NPM</dt>
-                    <dd>{faceRecognized.npm}</dd>
-                  </div>
-                  <div>
-                    <dt>Skor kemiripan</dt>
-                    <dd>{faceRecognized.similarity}</dd>
-                  </div>
-                </dl>
-              )}
-              {faceError && (
-                <p className="face-scan-error" role="alert">
-                  {faceError}
-                </p>
-              )}
-              <p className="face-api-note">
-                Izinkan akses kamera. Untuk ponsel, halaman harus dibuka melalui HTTPS.
-              </p>
+            <div className="face-result-panel">
+              <div role="status" aria-live="polite" aria-atomic="true">
+                <h3>{faceStarting ? "Membuka kamera..." : faceStatus}</h3>
+                {faceRecognized && <p className="face-identity">{faceRecognized.nama}<br />NPM {faceRecognized.npm}</p>}
+              </div>
+              {faceError && <p className="face-scan-error" role="alert">{faceError}</p>}
+              <button className={faceStream || faceStarting ? "button secondary" : "button"} type="button"
+                onClick={faceStream || faceStarting ? stopFaceScan : startFaceScan}
+                disabled={!faceStream && !faceStarting && dataLoading}>
+                <Camera size={17} aria-hidden="true" />
+                {faceStarting ? "Batalkan" : faceStream ? "Hentikan kamera" : dataLoading ? "Memuat data mahasiswa..." :
+                  faceError ? "Coba lagi" : faceRecognized ? "Pindai berikutnya" : "Mulai pemindaian"}
+              </button>
             </div>
           </div>
         </section>
       ) : (
         <div className="page-content">
-          <section aria-labelledby="monitor-heading">
+          {activePage === "rfid" && <section aria-labelledby="monitor-heading">
             <div className="section-heading">
               <div>
-                <h2 id="monitor-heading">Pemantauan kartu RFID</h2>
-                <p>Periksa hasil pembacaan kartu dan status kehadiran.</p>
+                <h2 id="monitor-heading">Absensi kartu RFID</h2>
+                <p>Tempelkan kartu mahasiswa pada pembaca RFID.</p>
               </div>
             </div>
             <div className="panel monitor-panel">
@@ -1304,12 +1295,12 @@ function AttendanceApp({ session, onLogout, authError }) {
                 </div>
               </div>
             </div>
-          </section>
+          </section>}
 
-          <section className="data-section" aria-labelledby="registrants-heading">
+          {activePage === "students" && <section aria-labelledby="registrants-heading">
             <div className="section-heading">
               <div>
-                <h2 id="registrants-heading">Kartu RFID terdaftar</h2>
+                <h2 id="registrants-heading">Mahasiswa terdaftar</h2>
                 <p>Kelola kartu yang dipakai untuk mencatat kehadiran.</p>
               </div>
               <div className="section-tools">
@@ -1402,9 +1393,9 @@ function AttendanceApp({ session, onLogout, authError }) {
                 <span className="count-pill">{registrants.length}</span>
               </div>
             </div>
-          </section>
+          </section>}
 
-          <section className="data-section" aria-labelledby="logs-heading">
+          {activePage === "history" && <section aria-labelledby="logs-heading">
             <div className="section-heading">
               <div>
                 <h2 id="logs-heading">Riwayat kehadiran</h2>
@@ -1510,7 +1501,7 @@ function AttendanceApp({ session, onLogout, authError }) {
                 <span className="count-pill">{dailyLogs.length}</span>
               </div>
             </div>
-          </section>
+          </section>}
           <p className="sr-only" aria-live="polite">
             Status broker {statusLabel}. Perangkat ESP32{" "}
             {deviceState === "online" ? "online" : "offline"}.
@@ -1778,9 +1769,7 @@ function LoginScreen({ busy, error, onSubmit }) {
             {busy ? "Memeriksa akun..." : "Masuk"}
           </button>
         </form>
-        <p className="auth-footnote">
-          Akun dikelola melalui Supabase Auth.
-        </p>
+
       </section>
     </main>
   );

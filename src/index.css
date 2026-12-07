@@ -74,7 +74,7 @@ select:focus-visible {
 }
 
 .app-shell {
-  width: min(100% - 48px, 1360px);
+  width: min(100% - 48px, 1152px);
   margin-inline: auto;
   padding: 28px 0 56px;
 }
@@ -124,8 +124,7 @@ select:focus-visible {
 
 .topbar-side {
   display: flex;
-  align-items: flex-end;
-  flex-direction: column;
+  align-items: center;
   gap: var(--space-sm);
 }
 
@@ -647,6 +646,7 @@ select:focus-visible {
 }
 
 .table-scroll {
+  position: relative;
   overflow-x: auto;
 }
 
@@ -751,95 +751,93 @@ select:focus-visible {
   color: var(--color-blue);
 }
 
-.face-scan-heading {
-  align-items: center;
-  margin-bottom: var(--space-md);
-}
-
 .face-scan-heading h2 {
-  font-size: 20px;
-}
-
-.face-scan-heading p {
-  margin-top: var(--space-xs);
-  color: var(--color-muted);
-  font-size: 13px;
+  font-size: clamp(23px, 3vw, 30px);
+  letter-spacing: -.035em;
 }
 
 .face-scan-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(260px, 0.75fr);
-  gap: var(--space-md);
-}
-
-.face-camera-panel {
+  grid-template-columns: minmax(0, 1.45fr) minmax(265px, 1fr);
   overflow: hidden;
 }
 
-.face-camera-preview,
-.face-camera-placeholder {
-  width: 100%;
-  aspect-ratio: 4 / 3;
+.face-camera-panel {
+  position: relative;
+  display: grid;
+  place-items: center;
+  background: #18372f;
+  color: #e4f3ea;
+  min-height: 170px;
+  height: clamp(220px, 43vh, 400px);
 }
 
 .face-camera-preview {
-  object-fit: cover;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
   transform: scaleX(-1);
-  background: #0f172a;
 }
 
 .face-camera-placeholder {
   display: grid;
-  place-items: center;
-  background: var(--color-paper-2);
-  color: var(--color-muted);
-  font-size: 14px;
+  justify-items: center;
+  gap: 12px;
+  font-weight: 550;
+}
+
+.face-guide {
+  position: absolute;
+  height: 70%;
+  aspect-ratio: 3 / 4;
+  border: 2px dashed rgb(255 255 255 / 80%);
+  border-radius: 50%;
+  pointer-events: none;
 }
 
 .face-result-panel {
-  padding: var(--space-lg);
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 18px;
+  padding: clamp(20px, 4vw, 48px);
 }
 
 .face-result-panel h3 {
-  font-size: 16px;
+  font-size: clamp(19px, 2.1vw, 25px);
   font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -.025em;
 }
 
-.face-scan-status {
-  min-height: 3em;
-  margin-top: var(--space-sm);
-  color: var(--color-ink-2);
-}
+.face-result-panel .button { min-height: 44px; }
+.face-identity { margin-top: 8px; color: var(--color-muted); }
+.face-scan-error { color: var(--color-danger-ink); overflow-wrap: anywhere; }
 
-.face-person {
-  display: grid;
-  gap: var(--space-sm);
-  margin: var(--space-lg) 0 0;
-}
-
-.face-person dt {
+.system-details { position: relative; }
+.system-details summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding-inline: 8px;
+  cursor: pointer;
   color: var(--color-muted);
-  font-size: 12px;
 }
-
-.face-person dd {
-  margin: 2px 0 0;
-  color: var(--color-ink);
-  overflow-wrap: anywhere;
+.system-details summary:focus-visible { outline: 2px solid var(--color-focus); }
+.system-popover {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  width: min(270px, 82vw);
+  padding: 14px;
+  z-index: 3;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-inner);
+  background: var(--color-paper);
+  box-shadow: 0 6px 18px rgb(15 23 42 / 12%);
 }
-
-.face-scan-error {
-  margin-top: var(--space-md);
-  color: var(--color-danger-ink);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-
-.face-api-note {
-  margin-top: var(--space-lg);
-  color: var(--color-muted);
-  font-size: 12px;
-}
+.system-popover .connection-row { justify-content: flex-start; }
 
 .modal {
   width: min(100% - 32px, 500px);
@@ -1022,10 +1020,8 @@ select:focus-visible {
     flex-direction: column;
   }
 
-  .topbar-side {
-    width: 100%;
-    align-items: flex-start;
-  }
+  .topbar-side { width: 100%; }
+  .system-popover { right: auto; left: 0; }
 
   .connection-row {
     justify-content: flex-start;
@@ -1097,12 +1093,16 @@ select:focus-visible {
 
   .page-nav {
     margin-top: 16px;
-    overflow-x: auto;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .nav-tab {
-    min-height: 44px;
-    padding-inline: var(--space-sm);
+    min-height: 52px;
+    justify-content: center;
+    flex-direction: column;
+    gap: 2px;
+    padding-inline: 2px;
     font-size: 12px;
   }
 
@@ -1115,11 +1115,9 @@ select:focus-visible {
     flex-direction: column;
   }
 
-  .face-scan-heading {
-    align-items: stretch;
-  }
-
-  .face-scan-heading .button {
+  .face-camera-panel { height: clamp(170px, 29svh, 250px); }
+  .face-result-panel { gap: 12px; }
+  .face-result-panel .button {
     width: 100%;
     min-height: 44px;
   }
