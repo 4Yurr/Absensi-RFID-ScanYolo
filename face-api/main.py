@@ -14,7 +14,8 @@ allowed_origins = [
     origin.strip()
     for origin in os.getenv(
         "FACE_API_ALLOWED_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173",
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "https://absensi-rfid-facerecognition.vercel.app",
     ).split(",")
     if origin.strip()
 ]

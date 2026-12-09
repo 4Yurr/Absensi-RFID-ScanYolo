@@ -6,3 +6,4 @@ dist/
 !.env.example
 *.local
 face-api/*.pkl
+face-api/students.local.sql
